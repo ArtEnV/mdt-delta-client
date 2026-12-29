@@ -67,7 +67,7 @@ public final class ClientModTest {
                 }
             });
         Groups.sync.add(entity);
-        clock = System.nanoTime() / 1000000L;
+        clock = ClientMod.now();
         net.setClientLoaded(true);
         newWorld();
         int at = sent.size();
@@ -80,7 +80,7 @@ public final class ClientModTest {
         receiveData(good);
         receiveData(good);
         check(applied.equals(Arrays.asList(33)), "native read exactly once");
-        mod.update(clock = System.nanoTime() / 1000000L + 1000);
+        mod.update(clock = ClientMod.now() + 1000);
         check(kind(last()) == ACK && ByteBuffer.wrap(last()).getInt(12) == 3, "actual native read ACK");
 
         // Successful native read followed by trailing bytes is rejected; never replay the partial application.
@@ -127,6 +127,33 @@ public final class ClientModTest {
         Events.fire(new ResetEvent());
         receiveData(frame(5, 55));
         check(applied.size() == 2, "reset isolation");
+        check(ClientMod.now()>=0,"relative origin");
+        check(!ClientMod.NativeAccess.testedX(8,"2026.12.22.B518") &&
+            !ClientMod.NativeAccess.testedX(9,"unknown"),"untested versions");
+        newWorld();
+        offer();
+        for(int i=0;i<3;i++) {
+            receiveControl(message(RETRY,KEY,0).array());
+            at=sent.size();
+            mod.update(++clock);
+            mod.update(clock+=(2000L<<i)-1);
+            check(sent.size()==at,"no early retry");
+            mod.update(++clock);
+            check(sent.size()==at+1 && kind(last())==HELLO,"bounded reconnect");
+            offer();
+        }
+        receiveControl(message(RETRY,KEY,0).array());
+        at=sent.size();
+        mod.update(++clock);
+        mod.update(clock+=30000);
+        check(sent.size()==at,"retry budget");
+        newWorld();
+        offer();
+        receiveControl(message(STOP,KEY,0).array());
+        at=sent.size();
+        mod.update(clock+=30000);
+        check(sent.size()==at,"no retry on terminal stop");
+        System.out.println("PASS client backoff 2/4/8s, retry cap, final STOP, relative clock, version rejection");
         net.handleClient(EntitySnapshotCallPacket.class, e -> {});
         at = sent.size();
         Events.fire(new WorldLoadEvent());
@@ -137,7 +164,7 @@ public final class ClientModTest {
     }
 
     private static void newWorld() {
-        clock = System.nanoTime() / 1000000L - 701;
+        clock = ClientMod.now() - 701;
         Events.fire(new WorldLoadEvent());
         int at = sent.size();
         mod.update(++clock);

@@ -293,6 +293,7 @@ public final class Frame {
         private final MessageDigest sha;
         private final ByteBuffer header = ByteBuffer.allocate(22);
         private final byte[] result = new byte[32];
+        private final ByteBuffer resultView = ByteBuffer.wrap(result);
         Digester() {
             try { sha = MessageDigest.getInstance("SHA-256"); }
             catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
@@ -304,7 +305,7 @@ public final class Frame {
             sha.update(f.data);
             try {
                 sha.digest(result,0,result.length);
-                return ByteBuffer.wrap(result).getLong();
+                return resultView.getLong(0);
             } catch (java.security.DigestException e) {
                 throw new IllegalStateException(e);
             } finally {

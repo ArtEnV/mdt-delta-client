@@ -3,7 +3,7 @@
   "displayName": "MDT 无损实体同步",
   "author": "MDT",
   "description": "为兼容服务器的公共实体快照启用可选无损传输。",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minGameVersion": "160.8",
   "main": "mdt.delta.ClientMod",
   "java": true,

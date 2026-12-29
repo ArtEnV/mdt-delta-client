@@ -163,14 +163,13 @@ public final class FrameTest {
             prev=Frame.decode(packed.wire,prev);
             require(Arrays.equals(prev.pattern,packed.mask),"prediction state mismatch");
         }
-        // A shared base sequence can have distinct patterns on peers with different loss.
-        mindustry.gen.EntitySnapshotCallPacket packet=new mindustry.gen.EntitySnapshotCallPacket();
-        packet.amount=third.amount; packet.data=third.data;
-        Batch batch=new Batch(new Batch.Meter(),packet,third,null);
+        // Same raw base bytes, different acknowledged prediction state.
         Frame withPattern=Frame.decode(sparse,first);
-        Batch.Encoding a=batch.choose(new ServerSession.Sent(withPattern,1234,1,0),0);
-        Batch.Encoding b=batch.choose(new ServerSession.Sent(second,1234,1,0),0);
-        require(a!=null && b!=null && a!=b,"cross-peer prediction cache alias");
+        byte[] a=third.encodeTrend(withPattern).wire;
+        byte[] b=third.encodeTrend(second).wire;
+        require(!Arrays.equals(a,b),"independent prediction state");
+        verify(third,a,withPattern,withPattern.seq);
+        verify(third,b,second,second.seq);
     }
 
     private static void corruption() {

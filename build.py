@@ -11,7 +11,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 
 def tool(name):
-    return str(Path(os.environ["JAVA_HOME"]) / "bin" / name) if "JAVA_HOME" in os.environ else name
+    binary = name + (".exe" if os.name == "nt" else "")
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin" / binary) if home else binary
 
 def build(api, target):
     os.chdir(ROOT)
@@ -20,8 +22,8 @@ def build(api, target):
         out = Path(root) / "client"
         out.mkdir()
         sources = sorted(str(f) for p in ("common", "client") for f in Path(p).rglob("*.java"))
-        command = [tool("javac"), "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none", "-cp", str(api)]
-        subprocess.run(command + ["-d", str(out)] + sources, check=True)
+        command = [tool("javac"), "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none"]
+        subprocess.run(command + ["-cp", str(api), "-d", str(out)] + sources, check=True)
         jar = target / "mdt-delta-client.jar"
         with zipfile.ZipFile(jar, "w") as z:
             for name, path in [("mod.json", Path("client/mod.json"))] + [(p.relative_to(out).as_posix(), p) for p in sorted(out.rglob("*.class"))]:
@@ -30,7 +32,7 @@ def build(api, target):
             assert not z.testzip() and json.loads(z.read("mod.json"))["main"].replace(".", "/") + ".class" in z.namelist()
         tests = Path(root) / "test"
         tests.mkdir()
-        test_sources = sorted(str(f) for f in Path("test").rglob("*.java"))
+        test_sources = sorted(str(f) for f in Path("test/mdt").rglob("*.java"))
         subprocess.run(command + ["-cp", os.pathsep.join([str(api), str(out)]), "-d", str(tests)] + test_sources, check=True)
         for name in ("FrameTest", "ClientModTest"):
             subprocess.run([tool("java"), "-Xmx128m", "-ea", "-cp", os.pathsep.join([str(tests), str(out), str(api)]), "mdt.delta." + name], check=True, cwd=root)

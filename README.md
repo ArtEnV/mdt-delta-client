@@ -1,22 +1,23 @@
-# MDT Delta Client 0.2.0
+# MDT Delta Client 0.3.0
 
-MDT 的可选 Mindustry 客户端 Mod。在兼容服务器上启用公共实体快照的无损差分同步；未协商成功或遇到不兼容情况自动使用原生同步。不会修改游戏玩法、单位、特效或原生同步精度。
+可选的 Mindustry 桌面 Java Mod。兼容服务器可以按连接传输无损公共实体快照。解码后按原有顺序交给游戏读取。未完成协商、地图不适用或版本不匹配时保留原生同步。本项目不修改单位、浮点精度、技能、特效或音效。
 
-## 安装（桌面 Java 客户端）
-- 适用客户端：Mindustry v160.8 / 对应 MindustryX 2026.11.28.B513。
-- 从 Releases 下载 `mdt-delta-client.jar`，在游戏 Mod 菜单导入并重启客户端。
-- 服务器必须安装匹配的 0.2.0 插件并启用受支持地图。没有插件时继续原生同步。
-- 本版本不含 Android DEX，手机客户端未验收，不应当作 Android 发行包。
-- 0.1.0 和 0.2.0 协议不兼容；不要同时安装多个版本。
+## 安装与回退
 
-本候选版经过隔离协议、序列化回放和混合客户端联机验证，不代表正式 MDT 服带宽或玩法验收已通过。密集交战峰值仍可能超过 20 Mbps。
+1. 在游戏 Mod 菜单导入 `mdt-delta-client.jar`，启用并重启。只安装一个版本。
+2. 使用匹配的 0.3.0 服务端。旧版 0.1.0、0.2.0 与 0.3.0 不互通，混用时回到原生路径。普通服务器可能收到一次能力探测。
+3. 要回退，禁用或移除此 Mod 并重启。Android DEX 未提供。
 
-## 从源码构建
-Python 3.11+，JDK 17/21，官方 Mindustry v160.8 Java API JAR：
+已做隔离网络测试的桌面客户端包括 [Mindustry v160.8](https://github.com/Anuken/Mindustry/releases/tag/v160.8)、[v160.9](https://github.com/Anuken/Mindustry/releases/tag/v160.9) 和 [TinyLake/MindustryX](https://github.com/TinyLake/MindustryX) 的 B513（源码重建）、B516、B517、B518、X39。具体版本与适用条件见[客户端说明](docs/client.md)。测试覆盖混合连接、原生实体读取与回退。没有做完整图形联机或 Android 验收。
+
+## 构建与测试
+
+使用 Python 3.11+、JDK 17 或 21，另备官方 v160.8 桌面 Mindustry.jar。设置 JAVA_HOME，或者将 JDK 的 bin 放入 PATH。Windows 下可用 `py` 代替 `python`。
+
+```sh
+python build.py /path/to/Mindustry.jar out
 ```
-python build.py /path/to/Mindustry.jar
-```
-输出 `out/mdt-delta-client.jar`。脚本运行原有 FrameTest、ClientModTest。协议源码 `common/` 和服务端版本必须保持一致；服务端负责协商、选择及回退。
-官方游戏依赖：[Mindustry v160.8](https://github.com/Anuken/Mindustry/releases/tag/v160.8)，[MindustryX](https://github.com/TinyLake/MindustryX)。依赖 JAR 不随项目分发。
 
-候选 JAR SHA-256: `4874a88300790d0b1b0e1e06ad186bac317219ba185e4e461fd1f8173a151180`。
+构建仅使用 `client/` 和 `common/`，输出 `out/mdt-delta-client.jar`。独立的 FrameTest、ClientModTest 从 `test/mdt/` 编译，包含位图预测、字节还原、原生派发和有限重试。游戏 JAR 和测试类不随产品分发。
+
+本候选版用 Temurin 21.0.13.1+2 构建，客户端 JAR 的 SHA-256 为 `4e587ad9b12ec04892b5a889bdba7f75b488a1ab1a27baef3deb860a07f3e4b9`。

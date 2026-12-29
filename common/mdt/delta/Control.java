@@ -6,10 +6,10 @@ import java.security.SecureRandom;
 /** Reliable control messages. Big-endian. The game transports DATA over UDP only. */
 public final class Control {
     private Control() {}
-    public static final String CTRL = "mdsc2", DATA = "mds2";
-    static final int HELLO = 1, OFFER = 2, READY = 3, ACK = 4, REPAIR = 5, STOP = 6, ACK_OFFSETS = 7;
+    public static final String CTRL = "mdsc3", DATA = "mds3";
+    static final int HELLO = 1, OFFER = 2, READY = 3, ACK = 4, REPAIR = 5, STOP = 6, ACK_OFFSETS = 7, RETRY = 8;
     static final int MAX_ACK = 96, MAX_PACKED = 127, WINDOW = 1024, MAX_CONTROL = 12 + MAX_ACK * 12;
-    private static final int TAG = 0x4d530200;
+    private static final int TAG = 0x4d530300;
     private static final SecureRandom random = new SecureRandom();
 
     static long nonce() {
@@ -29,7 +29,7 @@ public final class Control {
         if ((tag & ~255) != TAG || b.getLong() == 0) return 0;
         int size = b.remaining();
         switch (tag & 255) {
-            case HELLO: case STOP: case REPAIR: return size == 0 ? tag & 255 : 0;
+            case HELLO: case RETRY: case STOP: case REPAIR: return size == 0 ? tag & 255 : 0;
             case READY: return size == 8 ? READY : 0;
             case ACK: return size > 0 && size % 12 == 0 ? ACK : 0;
             case ACK_OFFSETS:

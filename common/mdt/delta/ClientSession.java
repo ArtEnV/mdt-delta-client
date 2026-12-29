@@ -20,6 +20,19 @@ public final class ClientSession {
     private final ByteBuffer pending = ByteBuffer.allocate(MAX_PACKED * 12);
     private long client, session, epoch, lastProgress, lastFlush, lastRepair;
     private int high, failures;
+    private boolean transientStop;
+    public boolean takeRetry() {
+        boolean value=transientStop;
+        transientStop=false;
+        return value;
+    }
+    private boolean expired(long now) {
+        if (!running() || now-lastProgress <= (negotiated() ? 6500 : 3500)) return false;
+        boolean prior=negotiated();
+        stop(true);
+        transientStop=prior;
+        return true;
+    }
 
     public ClientSession(IO io) { this.io = io; }
     public boolean running() { return client != 0; }
@@ -27,6 +40,7 @@ public final class ClientSession {
 
     public void start(long now) {
         if (running()) return;
+        transientStop=false;
         client = nonce();
         lastProgress = lastFlush = now;
         lastRepair = now - 250;
@@ -34,13 +48,16 @@ public final class ClientSession {
     }
 
     public void control(byte[] wire, long now) {
-        if (!running()) return;
+        if (!running() || expired(now)) return;
         int type = kind(wire);
-        if (type != OFFER && type != STOP) return;
+        if (type != OFFER && type != STOP && type != RETRY) return;
         ByteBuffer b = ByteBuffer.wrap(wire);
         long id = b.getLong(4);
-        if (type == STOP) {
-            if (id == session) stop(false);
+        if (type == STOP || type == RETRY) {
+            if (id == session) {
+                stop(false);
+                transientStop=type==RETRY;
+            }
             return;
         }
         if (id != client || session != 0) return;
@@ -62,13 +79,13 @@ public final class ClientSession {
     }
 
     public void data(byte[] wire, long now) {
-        if (!negotiated()) return;
+        if (!negotiated() || expired(now)) return;
         Frame f;
         try {
             if (Frame.peekEpoch(wire) != epoch) return;
             int seq = Frame.peekSeq(wire), base = Frame.peekBase(wire);
             if (seq < 3 || high - seq >= WINDOW || seen(seq)) return;
-            if (base != 0 && now - received[base % WINDOW] > 3000)
+            if (base != 0 && now - received[base % WINDOW] > 5000)
                 throw new IllegalArgumentException("expired baseline");
             f = Frame.decode(wire, base == 0 ? null : history[base % WINDOW]);
         } catch (IllegalArgumentException invalid) {
@@ -106,10 +123,10 @@ public final class ClientSession {
         if (!running()) return;
         for (int i=0; i<64; ++i) {
             int slot = cursor++ & (WINDOW-1);
-            if (now - received[slot] > 3000) history[slot] = null;
+            if (now - received[slot] > 5000) history[slot] = null;
         }
-        if (now - lastProgress > 3500) stop(true);
-        else if (pending.position() > 0 && now - lastFlush >= 60) flush(now);
+        if (expired(now)) return;
+        if (pending.position() > 0 && now - lastFlush >= 60) flush(now);
     }
 
     private void flush(long now) {
@@ -138,6 +155,7 @@ public final class ClientSession {
     }
 
     public void stop(boolean notifyServer) {
+        transientStop=false;
         long old = session;
         client = epoch = session = high = failures = 0;
         pending.clear();

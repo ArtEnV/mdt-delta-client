@@ -28,7 +28,8 @@ public final class ClientMod extends Mod {
     private boolean loadedWorld, attempted, blocked, knownPeer;
     private Team observedTeam;
     private Unit observedUnit;
-    private long stableSince;
+    private long stableSince, retryAt;
+    private int retries;
     private final ClientSession session = new ClientSession(new ClientSession.IO() {
         public void control(byte[] bytes) {
             if (net.client()) Call.serverBinaryPacketReliable(Control.CTRL, bytes);
@@ -40,7 +41,7 @@ public final class ClientMod extends Mod {
 
     @Override
     public void init() {
-        if (headless || Version.build != 160 || Version.revision != 8) return;
+        if (headless || Version.build != 160 || (Version.revision != 8 && Version.revision != 9)) return;
         try {
             access = new NativeAccess();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
@@ -65,13 +66,15 @@ public final class ClientMod extends Mod {
         Events.run(Trigger.update, () -> update(now()));
     }
 
-    private static long now() {
-        return System.nanoTime() / 1000000L;
+    private static final long origin=System.nanoTime();
+    static long now() {
+        return (System.nanoTime()-origin) / 1000000L;
     }
 
     private void resetWorld() {
         session.stop(false);
         loadedWorld = attempted = blocked = knownPeer = false;
+        retries=0; retryAt=0;
         observedUnit = null;
         observedTeam = null;
     }
@@ -117,11 +120,15 @@ public final class ClientMod extends Mod {
             stableSince = time;
         }
         // connectConfirm is posted after the game's setClientLoaded(true) queue drain.
-        if (!attempted && time - stableSince >= STABLE_MS) {
+        if (!attempted && (retryAt==0 || time>=retryAt) && time - stableSince >= STABLE_MS) {
             attempted = true;
             session.start(time);
         }
         if (session.running()) session.tick(time);
+        if (session.takeRetry() && knownPeer && retries<3) {
+            retryAt=time+(2000L<<retries++);
+            attempted=false;
+        }
     }
 
     private void receive(byte[] bytes, boolean control) {
@@ -152,7 +159,7 @@ public final class ClientMod extends Mod {
             ClassLoader loader = Net.class.getClassLoader();
             try {
                 Class<?> vars = Class.forName("mindustryX.VarsX", false, loader);
-                if (!"2026.11.28.B513".equals(field(vars, "version").get(null))) {
+                if (!testedX(Version.revision,field(vars, "version").get(null))) {
                     throw new IllegalStateException("unsupported MindustryX build");
                 }
             } catch (ClassNotFoundException vanilla) {
@@ -164,6 +171,12 @@ public final class ClientMod extends Mod {
             writer = field(replay, "writer");
             compatibleMode = field(logic, "contentsCompatibleMode");
             mockProtocol = field(logic, "mockProtocol");
+        }
+
+        static boolean testedX(int revision,Object version) {
+            return revision==8 && ("2026.11.28.B513".equals(version) || "2026.12.X39".equals(version)
+                || "2026.12.18.B516".equals(version) || "2026.12.18.B517".equals(version))
+                || revision==9 && "2026.12.22.B518".equals(version);
         }
 
         private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
