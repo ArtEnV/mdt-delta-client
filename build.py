@@ -35,7 +35,7 @@ def build(api, target):
         test_sources = sorted(str(f) for f in Path("test/mdt").rglob("*.java"))
         subprocess.run(command + ["-cp", os.pathsep.join([str(api), str(out)]), "-d", str(tests)] + test_sources, check=True)
         for name in ("FrameTest", "ClientModTest"):
-            subprocess.run([tool("java"), "-Xmx128m", "-ea", "-cp", os.pathsep.join([str(tests), str(out), str(api)]), "mdt.delta." + name], check=True, cwd=root)
+            subprocess.run([tool("java"), "-Xmx128m", "-ea", "-cp", os.pathsep.join([str(tests), str(jar), str(api)]), "mdt.delta." + name], check=True, cwd=root)
         print(hashlib.sha256(jar.read_bytes()).hexdigest(), jar.name)
 
 if __name__ == "__main__":

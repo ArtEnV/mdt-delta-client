@@ -1,7 +1,9 @@
 package mdt.delta;
 
 import arc.Events;
+import arc.func.Cons;
 import arc.struct.ObjectMap;
+import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
 import arc.util.io.Reads;
@@ -18,11 +20,14 @@ import mindustry.net.Net;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import static mindustry.Vars.*;
 
 /** All changes of world and protocol state run on the game thread. */
 public final class ClientMod extends Mod {
+    static final int MIN_GAME_BUILD = 150;
     private static final long STABLE_MS = 600;
     private NativeAccess access;
     private boolean loadedWorld, attempted, blocked, knownPeer;
@@ -39,9 +44,13 @@ public final class ClientMod extends Mod {
         }
     });
 
+    static boolean supportedBuild(int build) {
+        return build <= 0 || build >= MIN_GAME_BUILD;
+    }
+
     @Override
     public void init() {
-        if (headless || Version.build != 160 || (Version.revision != 8 && Version.revision != 9)) return;
+        if (headless || !supportedBuild(Version.build)) return;
         try {
             access = new NativeAccess();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
@@ -145,44 +154,57 @@ public final class ClientMod extends Mod {
         }
     }
 
-    /** Checked counterpart of v160.8/B513 NetClient.entitySnapshot's loop. */
+    /** Checked counterpart of NetClient.entitySnapshot's loop across Mindustry v150+. */
     static final class NativeAccess {
-        private final Field loaded = field(Net.class, "clientLoaded");
-        private final Field listeners = field(Net.class, "clientListeners");
-        private final Field timestamp = field(NetClient.class, "lastSnapshotTimestamp");
+        private final Field loaded = field(Net.class, "clientLoaded", boolean.class, false);
+        private final Field listeners = field(Net.class, "clientListeners", ObjectMap.class, false);
+        private final Field timestamp = field(NetClient.class, "lastSnapshotTimestamp", long.class, false);
         private Field replaying, writer, compatibleMode, mockProtocol;
         private final ReusableByteInStream stream = new ReusableByteInStream();
         private final DataInputStream input = new DataInputStream(stream);
         private final Reads reads = new Reads(input);
 
         NativeAccess() throws ReflectiveOperationException {
+            verifyMethod(NetClient.class, "readSyncEntity", void.class, true, DataInputStream.class, Reads.class);
+            verifyMethod(NetClient.class, "getBinaryPacketHandlers", Seq.class, false, String.class);
+            verifyMethod(NetClient.class, "addBinaryPacketHandler", void.class, false, String.class, Cons.class);
+            verifyMethod(Call.class, "serverBinaryPacketReliable", void.class, true, String.class, byte[].class);
             ClassLoader loader = Net.class.getClassLoader();
             try {
-                Class<?> vars = Class.forName("mindustryX.VarsX", false, loader);
-                if (!testedX(Version.revision,field(vars, "version").get(null))) {
-                    throw new IllegalStateException("unsupported MindustryX build");
-                }
+                Class.forName("mindustryX.VarsX", false, loader);
             } catch (ClassNotFoundException vanilla) {
                 return;
             }
             Class<?> replay = Class.forName("mindustryX.features.ReplayController", false, loader);
             Class<?> logic = Class.forName("mindustryX.features.LogicExt", false, loader);
-            replaying = field(replay, "replaying");
-            writer = field(replay, "writer");
-            compatibleMode = field(logic, "contentsCompatibleMode");
-            mockProtocol = field(logic, "mockProtocol");
+            replaying = field(replay, "replaying", boolean.class, true);
+            writer = field(replay, "writer", Object.class, true);
+            compatibleMode = field(logic, "contentsCompatibleMode", boolean.class, true);
+            mockProtocol = optionalField(logic, "mockProtocol", int.class, true);
         }
 
-        static boolean testedX(int revision,Object version) {
-            return revision==8 && ("2026.11.28.B513".equals(version) || "2026.12.X39".equals(version)
-                || "2026.12.18.B516".equals(version) || "2026.12.18.B517".equals(version))
-                || revision==9 && "2026.12.22.B518".equals(version);
-        }
-
-        private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
+        private static Field field(Class<?> type, String name, Class<?> expected, boolean isStatic) throws ReflectiveOperationException {
             Field field = type.getDeclaredField(name);
+            if (Modifier.isStatic(field.getModifiers()) != isStatic || !expected.isAssignableFrom(field.getType())) {
+                throw new IllegalStateException("incompatible field " + type.getName() + "." + name);
+            }
             field.setAccessible(true);
             return field;
+        }
+
+        private static Field optionalField(Class<?> type, String name, Class<?> expected, boolean isStatic) throws ReflectiveOperationException {
+            try {
+                return field(type, name, expected, isStatic);
+            } catch (NoSuchFieldException absent) {
+                return null;
+            }
+        }
+
+        private static void verifyMethod(Class<?> type, String name, Class<?> returns, boolean isStatic, Class<?>... params) throws ReflectiveOperationException {
+            Method method = type.getMethod(name, params);
+            if (Modifier.isStatic(method.getModifiers()) != isStatic || !returns.isAssignableFrom(method.getReturnType())) {
+                throw new IllegalStateException("incompatible method " + type.getName() + "." + name);
+            }
         }
 
         @SuppressWarnings("unchecked")
@@ -192,7 +214,8 @@ public final class ClientMod extends Mod {
                     loaded.getBoolean(net) &&
                     !((ObjectMap<Class<?>, ?>)listeners.get(net)).containsKey(EntitySnapshotCallPacket.class) &&
                     (replaying == null || (!replaying.getBoolean(null) && writer.get(null) == null &&
-                        !compatibleMode.getBoolean(null) && mockProtocol.getInt(null) == Version.build));
+                        !compatibleMode.getBoolean(null) &&
+                        (mockProtocol == null || mockProtocol.getInt(null) == Version.build)));
             } catch (IllegalAccessException | RuntimeException | LinkageError ex) {
                 return false;
             }
