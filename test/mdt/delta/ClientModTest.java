@@ -1,24 +1,31 @@
 package mdt.delta;
 
+import arc.Core;
 import arc.Events;
+import arc.Settings;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
+import arc.util.serialization.Json;
+import arc.util.serialization.Jval;
 import mindustry.core.*;
 import mindustry.game.EventType.*;
 import mindustry.game.Team;
 import mindustry.gen.*;
+import mindustry.mod.Mods;
 import mindustry.net.Net;
 import mindustry.net.Packet;
 
 import java.io.*;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 import static mindustry.Vars.*;
 import static mdt.delta.Control.*;
 
-/** Offline v160.8 packet entry points with the transport and a single entity instrumented. */
+/** Offline Mindustry v150+ packet entry points with the transport and a single entity instrumented. */
 public final class ClientModTest {
     private static final List<byte[]> sent = new ArrayList<>();
     private static final List<Integer> applied = new ArrayList<>();
@@ -32,6 +39,7 @@ public final class ClientModTest {
     }
 
     public static void main(String[] args) throws Exception {
+        Core.settings = new Settings();
         Groups.init();
         content = new ContentLoader();
         Net.NetProvider transport = (Net.NetProvider)Proxy.newProxyInstance(Net.class.getClassLoader(),
@@ -54,9 +62,19 @@ public final class ClientModTest {
         player = local;
         local.attach(UnitEntity.create());
         state.rules.fog = false;
-        Version.build = 160;
-        Version.revision = 8;
+        int targetBuild = args.length > 0 ? Integer.parseInt(args[0]) : 160;
+        int targetRevision = args.length > 1 ? Integer.parseInt(args[1]) : 9;
         headless = false;
+        Version.build = 149;
+        Version.revision = 0;
+        new ClientMod().init();
+        check(netClient.getBinaryPacketHandlers(CTRL).isEmpty() &&
+            netClient.getBinaryPacketHandlers(DATA).isEmpty(), "unsupported build < 150 must stay native");
+
+        Version.build = targetBuild;
+        Version.revision = targetRevision;
+        syncMindustryXMockProtocol(targetBuild);
+        verifyModMeta();
         mod.init();
         Syncc entity = (Syncc)Proxy.newProxyInstance(Net.class.getClassLoader(), new Class<?>[]{Syncc.class},
             (p, m, a) -> {
@@ -128,8 +146,9 @@ public final class ClientModTest {
         receiveData(frame(5, 55));
         check(applied.size() == 2, "reset isolation");
         check(ClientMod.now()>=0,"relative origin");
-        check(!ClientMod.NativeAccess.testedX(8,"2026.12.22.B518") &&
-            !ClientMod.NativeAccess.testedX(9,"unknown"),"untested versions");
+        check(!ClientMod.supportedBuild(146) && !ClientMod.supportedBuild(149) &&
+            ClientMod.supportedBuild(150) && ClientMod.supportedBuild(154) &&
+            ClientMod.supportedBuild(160) && ClientMod.supportedBuild(-1), "supported build range");
         newWorld();
         offer();
         for(int i=0;i<3;i++) {
@@ -170,7 +189,37 @@ public final class ClientModTest {
         mod.update(clock += 1);
         mod.update(clock += 700);
         check(sent.size() == at, "preserve custom native listener");
-        System.out.println("PASS ClientModTest v160.8 offline native packet and entity entry points");
+        System.out.println("PASS ClientModTest v" + Version.buildString() + " offline native packet and entity entry points");
+    }
+
+    private static void syncMindustryXMockProtocol(int build) throws Exception {
+        try {
+            Class<?> logic = Class.forName("mindustryX.features.LogicExt", false, Net.class.getClassLoader());
+            Field mock = logic.getDeclaredField("mockProtocol");
+            mock.setAccessible(true);
+            mock.setInt(null, build);
+        } catch (ClassNotFoundException | NoSuchFieldException ignored) {
+        }
+    }
+
+    private static void verifyModMeta() throws Exception {
+        InputStream in = ClientMod.class.getResourceAsStream("/mod.json");
+        if (in == null) return;
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        for (int n; (n = in.read(buf)) >= 0; ) raw.write(buf, 0, n);
+        String text = new String(raw.toByteArray(), StandardCharsets.UTF_8);
+        Mods.ModMeta meta = new Json().fromJson(Mods.ModMeta.class, Jval.read(text).toString(Jval.Jformat.plain));
+        meta.cleanup();
+        check(Version.isAtLeast(meta.minGameVersion), "Version.isAtLeast(minGameVersion)");
+        boolean legacy = false;
+        try {
+            Field f = Mods.ModMeta.class.getField("legacyCompatible");
+            legacy = f.getBoolean(meta);
+        } catch (NoSuchFieldException ignored) {
+        }
+        int runtimeMinJava = mindustry.Vars.class.getField("minJavaModGameVersion").getInt(null);
+        check(meta.getMinMajor() >= runtimeMinJava || legacy, "mod must not be rejected as outdated Java mod");
     }
 
     private static void newWorld() {
