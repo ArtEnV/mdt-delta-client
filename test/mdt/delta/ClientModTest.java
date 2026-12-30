@@ -154,6 +154,16 @@ public final class ClientModTest {
         mod.update(clock+=30000);
         check(sent.size()==at,"no retry on terminal stop");
         System.out.println("PASS client backoff 2/4/8s, retry cap, final STOP, relative clock, version rejection");
+        ClientSession queue=new ClientSession(new ClientSession.IO(){
+            public void control(byte[] b){sent.add(b);}
+            public void apply(short n,byte[] b){throw new AssertionError("unexpected data");}
+        });
+        queue.start(0);
+        queue.control(new Challenge(ByteBuffer.wrap(last()).getLong(4),KEY,EPOCH).wire,5);
+        at=sent.size();
+        queue.control(message(STOP,KEY,0).array(),6506);
+        check(!queue.running() && !queue.takeRetry() && sent.size()==at,"queued STOP wins over timeout");
+        System.out.println("PASS queued STOP after pause, no reconnect or reply");
         net.handleClient(EntitySnapshotCallPacket.class, e -> {});
         at = sent.size();
         Events.fire(new WorldLoadEvent());

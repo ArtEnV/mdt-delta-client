@@ -48,19 +48,17 @@ public final class ClientSession {
     }
 
     public void control(byte[] wire, long now) {
-        if (!running() || expired(now)) return;
+        if (!running()) return;
         int type = kind(wire);
-        if (type != OFFER && type != STOP && type != RETRY) return;
-        ByteBuffer b = ByteBuffer.wrap(wire);
-        long id = b.getLong(4);
-        if (type == STOP || type == RETRY) {
-            if (id == session) {
-                stop(false);
-                transientStop=type==RETRY;
-            }
+        // A matching explicit decision already in the queue wins over a local silence timer.
+        if ((type == STOP || type == RETRY) && ByteBuffer.wrap(wire).getLong(4) == session) {
+            stop(false);
+            transientStop=type==RETRY;
             return;
         }
-        if (id != client || session != 0) return;
+        if (expired(now) || type != OFFER) return;
+        ByteBuffer b = ByteBuffer.wrap(wire);
+        if (b.getLong(4) != client || session != 0) return;
         long key = b.getLong(12);
         int end = 22 + (b.getShort(20) & 65535);
         if (key == 0 || end > wire.length) return;
